@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>הארון שלי – סטייליסט אישי</title>
+<meta name="description" content="ארון דיגיטלי בעברית: צלמו בגדים, קבלו שילובים לפי מזג האוויר ומדידה על אווטאר">
+<meta name="theme-color" content="#FEDB01">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" href="icons/favicon-48.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand"><span class="brand-mark">👕</span> הארון שלי</div>
+    <div class="wardrobe-switch" role="tablist" aria-label="בחירת ארון">
+      <button id="ws-elazar" class="ws-btn" data-wardrobe="elazar">הארון של אלעזר</button>
+      <button id="ws-hodaya" class="ws-btn" data-wardrobe="hodaya">הארון של הודיה</button>
+    </div>
+  </div>
+</header>
+
+<main id="view" class="view"></main>
+
+<nav class="bottomnav" aria-label="ניווט ראשי">
+  <button class="nav-btn" data-tab="today"><span class="nav-ico">☀️</span>היום</button>
+  <button class="nav-btn" data-tab="wardrobe"><span class="nav-ico">👕</span>הארון</button>
+  <button class="nav-btn" data-tab="outfits"><span class="nav-ico">✨</span>שילובים</button>
+  <button class="nav-btn" data-tab="plan"><span class="nav-ico">🗓️</span>תכנון</button>
+  <button class="nav-btn" data-tab="more"><span class="nav-ico">⋯</span>עוד</button>
+</nav>
+
+<div id="sheet-root"></div>
+<div id="toast" class="toast" hidden></div>
+
+<input type="file" id="photo-input" accept="image/*" hidden>
+<script src="app.js"></script>
+<script>
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+}
+</script>
+</body>
+</html>
