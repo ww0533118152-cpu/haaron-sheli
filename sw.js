@@ -1,5 +1,5 @@
 /* Service worker — הארון שלי (גרסת ווב עצמאית) */
-const CACHE = 'haron-sheli-v2';
+const CACHE = 'haron-sheli-v3';
 const SHELL = [
   './',
   './index.html',

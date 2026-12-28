@@ -50,7 +50,7 @@ const STYLE_NAME = Object.fromEntries(STYLE_PROFILES.map(s => [s.id, s.name]));
 
 /* ---------- State ---------- */
 function emptyWardrobe(){ return { items: [], outfits: [], plans: {}, packing: [], wishlist: [], avatar: null }; }
-function emptyProfile(){ return { name: '', styles: [], onboarded: false }; }
+function emptyProfile(){ return { name: '', styles: [], gender: null, onboarded: false }; }
 function loadState(){
   const fallbackCity = { name: 'תל אביב', lat: 32.0853, lon: 34.7818 };
   try {
@@ -59,6 +59,9 @@ function loadState(){
       const s = JSON.parse(raw);
       if (s && s.wardrobe) { // current format: one personal wardrobe
         if (!s.profile) s.profile = emptyProfile();
+        if (!s.profile.gender) s.profile.gender = null;
+        // מין הפרופיל הוא המקור לסינון הלוקים; אם חסר ויש אווטאר — מאמצים את מין האווטאר הקיים
+        if (!s.profile.gender && s.wardrobe.avatar && s.wardrobe.avatar.gender) s.profile.gender = s.wardrobe.avatar.gender;
         if (!s.lookFeedback) s.lookFeedback = {};
         if (!s.city) s.city = fallbackCity;
         if (!s.tab) s.tab = 'today';
@@ -300,7 +303,9 @@ function fmtPrice(n){ return '₪' + (Math.round(n * 100) / 100).toLocaleString(
 function lookScore(look, weather){
   let s = 0;
   const myStyles = (state.profile && state.profile.styles) || [];
-  s += look.styles.filter(x => myStyles.includes(x)).length * 10; // התאמת סגנון לפרופיל
+  // התאמת סגנון יחסית: שיעור סגנונות הלוק שהמשתמש בחר, עד 10 נקודות.
+  // ככה גם בחירת הרבה סגנונות או "הכול" לא מנפחת את הציון — במצב "הכול" כל הלוקים שווים ברכיב הסגנון, והדירוג נשען על מזג האוויר ועל משוב קודם.
+  if (look.styles.length) s += 10 * look.styles.filter(x => myStyles.includes(x)).length / look.styles.length;
   const t = weather ? weather.high : 20;
   if (t >= look.tempMin && t <= look.tempMax) s += 6;              // התאמה למזג האוויר היום
   else s -= Math.min(6, Math.abs(t < look.tempMin ? look.tempMin - t : t - look.tempMax) / 2);
@@ -311,7 +316,8 @@ function lookScore(look, weather){
 }
 function buildLooks(weather){
   const av = W().avatar;
-  const gender = av && av.gender ? av.gender : null;
+  // סינון הלוקים לפי מין הפרופיל תמיד (לא רק כשיש אווטאר); מין האווטאר הוא רק גיבוי לנתונים ישנים
+  const gender = (state.profile && state.profile.gender) || (av && av.gender ? av.gender : null);
   let pool = SHOP_LOOKS.filter(l => l.items.every(it => it.name && it.price > 0 && it.img && it.url));
   if (gender) pool = pool.filter(l => l.gender === gender);
   return pool
@@ -535,8 +541,9 @@ function renderSettings(){
   view.innerHTML = backBtn() + '<h1 class="page-title">הגדרות ופרטיות</h1>' +
     '<div class="outfit-card"><h3>🎨 הסטייל שלי</h3>' +
     '<div class="small" style="margin-bottom:8px">' + (state.profile.name ? 'שם: <b>' + esc(state.profile.name) + '</b><br>' : '') +
+    (state.profile.gender ? 'מין: <b>' + (state.profile.gender === 'male' ? 'גבר' : 'אישה') + '</b> — הלוקים לקנייה מסוננים לפיו.<br>' : '') +
     'סגנונות: <b>' + ((state.profile.styles || []).map(s => STYLE_NAME[s] || s).join(', ') || 'טרם נבחרו') + '</b>. הסטייליסט מדרג לפיהם את הלוקים לקנייה.</div>' +
-    '<button class="btn btn-primary" data-act="profile-edit">ערוך שם וסגנון</button></div>' +
+    '<button class="btn btn-primary" data-act="profile-edit">ערוך שם, מין וסגנון</button></div>' +
     '<div class="outfit-card"><h3>🌦️ עיר לתחזית מזג האוויר</h3>' +
     '<div class="small" style="margin-bottom:8px">העיר הנוכחית: <b>' + esc(state.city.name) + '</b>. הסטייליסט והתכנון השבועי משתמשים בתחזית של העיר הזו (מקור: Open-Meteo).</div>' +
     '<button class="btn btn-primary" data-act="city-change">שנה עיר</button></div>' +
@@ -687,19 +694,22 @@ function planPickSheet(date){
     '<div class="row-btns"><button class="btn btn-ghost" data-act="sheet-close">סגור</button></div>');
 }
 
-let profileDraft = null; // { name, styles:Set }
+let profileDraft = null; // { name, styles:Set, gender }
 function profileSheet(){
-  profileDraft = { name: state.profile.name || '', styles: new Set(state.profile.styles || []) };
+  profileDraft = { name: state.profile.name || '', styles: new Set(state.profile.styles || []), gender: state.profile.gender || null };
   drawProfileSheet();
 }
 function drawProfileSheet(){
   const first = !state.profile.onboarded;
-  openSheet(sheetTitle(first ? 'ברוכים הבאים לארון שלי 👕' : 'הסטייל שלי') +
+  openSheet(sheetTitle(first ? 'ברוכים הבאים לארון שלי 👕' : 'הפרופיל שלי') +
     (first ? '<p class="small">כמה בחירות קצרות, והסטייליסט יתאים לכם לוקים והצעות. הכול נשמר רק במכשיר הזה.</p>' : '') +
     '<div class="field"><label>שם פרטי (לא חובה — יוצג כ״הארון של…״)</label><input id="p-name" value="' + esc(profileDraft.name) + '" placeholder="למשל: נועה"></div>' +
-    '<div class="field"><label>הסגנון שלי (בחרו 1–2)</label><div class="chips">' +
+    '<div class="field"><label>גבר או אישה? (הלוקים לקנייה והאווטאר יותאמו לבחירה)</label><div class="chips">' +
+    AVATAR_GENDERS.map(g => '<button class="chip' + (profileDraft.gender === g.id ? ' active' : '') + '" data-act="profile-gender" data-v="' + g.id + '">' + g.name + '</button>').join('') + '</div></div>' +
+    '<div class="field"><label>הסגנון שלי (בחרו סגנונות שאתם אוהבים — כמה שתרצו)</label><div class="chips">' +
+    '<button class="chip' + (profileDraft.styles.size === STYLE_PROFILES.length ? ' active' : '') + '" data-act="style-all">' + (profileDraft.styles.size === STYLE_PROFILES.length ? 'נקה הכול' : 'הכול') + '</button>' +
     STYLE_PROFILES.map(s => '<button class="chip' + (profileDraft.styles.has(s.id) ? ' active' : '') + '" data-act="style-toggle" data-v="' + s.id + '">' + s.name + '</button>').join('') + '</div>' +
-    '<p class="small">הלוקים לקנייה וההצעות יידורגו קודם לפי הסגנונות שבחרתם ולפי מזג האוויר בעיר שלכם.</p></div>' +
+    '<p class="small">אפשר לבחור כמה סגנונות שרוצים, גם את כולם. הלוקים לקנייה וההצעות יידורגו קודם לפי הסגנונות שבחרתם ולפי מזג האוויר בעיר שלכם.</p></div>' +
     '<div class="row-btns"><button class="btn btn-primary" data-act="profile-save">' + (first ? 'מתחילים' : 'שמירה') + '</button>' +
     (first ? '' : '<button class="btn btn-ghost" data-act="sheet-close">ביטול</button>') + '</div>');
 }
@@ -707,6 +717,10 @@ function drawProfileSheet(){
 let avatarDraft = null;
 function avatarSheet(){
   avatarDraft = W().avatar ? { ...W().avatar } : { gender: null, skin: SKIN_TONES[1], hair: 'short', hairColor: HAIR_COLORS[0], body: 'regular', beard: 'none' };
+  /* אווטאר חדש מתחיל ממין הפרופיל כבחירה מוקדמת (אפשר לשנות במסך, והשינוי יסונכרן לפרופיל בשמירה) */
+  if (!W().avatar && !avatarDraft.gender && state.profile && state.profile.gender) {
+    avatarDraft = { ...avatarDraft, gender: state.profile.gender, ...AVATAR_DEFAULTS[state.profile.gender] };
+  }
   drawAvatarSheet();
 }
 function drawAvatarSheet(){
@@ -900,13 +914,28 @@ document.addEventListener('click', async e => {
       const v = el.dataset.v;
       const nameInput = document.getElementById('p-name'); if (nameInput) profileDraft.name = nameInput.value;
       if (profileDraft.styles.has(v)) profileDraft.styles.delete(v);
-      else if (profileDraft.styles.size < 2) profileDraft.styles.add(v);
-      else toast('אפשר לבחור עד שני סגנונות');
+      else profileDraft.styles.add(v); // בלי תקרה — אפשר לבחור כמה סגנונות שרוצים, גם את כולם
+      drawProfileSheet(); break;
+    }
+    case 'style-all': {
+      const nameInput = document.getElementById('p-name'); if (nameInput) profileDraft.name = nameInput.value;
+      if (profileDraft.styles.size === STYLE_PROFILES.length) profileDraft.styles.clear(); // כולם נבחרו — לחיצה מנקה הכול
+      else STYLE_PROFILES.forEach(s => profileDraft.styles.add(s.id)); // בחירת כל הסגנונות בלחיצה אחת
+      drawProfileSheet(); break;
+    }
+    case 'profile-gender': {
+      const nameInput = document.getElementById('p-name'); if (nameInput) profileDraft.name = nameInput.value;
+      profileDraft.gender = el.dataset.v;
       drawProfileSheet(); break;
     }
     case 'profile-save': {
       const nameInput = document.getElementById('p-name');
-      state.profile = { name: nameInput ? nameInput.value.trim() : profileDraft.name, styles: [...profileDraft.styles], onboarded: true };
+      if (!profileDraft.gender) { toast('בחרו גבר או אישה — כדי שנציג לוקים שמתאימים לכם'); break; }
+      state.profile = { name: nameInput ? nameInput.value.trim() : profileDraft.name, styles: [...profileDraft.styles], gender: profileDraft.gender, onboarded: true };
+      /* מין הפרופיל ומין האווטאר הם אותו מקור: אווטאר קיים במין אחר מתעדכן,
+         ומאפיינים תלויי־מין (שיער/גוף/זקן) מתאפסים לברירת המחדל של המין החדש */
+      const av = W().avatar;
+      if (av && av.gender !== profileDraft.gender) W().avatar = { ...av, gender: profileDraft.gender, ...AVATAR_DEFAULTS[profileDraft.gender] };
       save(); closeSheet(); toast('הפרופיל נשמר ✓'); render(); break;
     }
 
@@ -991,7 +1020,7 @@ document.addEventListener('click', async e => {
     case 'av-hair': avatarDraft.hair = el.dataset.v; drawAvatarSheet(); break;
     case 'av-haircolor': avatarDraft.hairColor = el.dataset.v; drawAvatarSheet(); break;
     case 'av-body': avatarDraft.body = el.dataset.v; drawAvatarSheet(); break;
-    case 'avatar-save': W().avatar = { ...avatarDraft }; save(); closeSheet(); toast('האווטאר נשמר ✓'); render(); break;
+    case 'avatar-save': W().avatar = { ...avatarDraft }; if (avatarDraft.gender) state.profile.gender = avatarDraft.gender; save(); closeSheet(); toast('האווטאר נשמר ✓'); render(); break;
     case 'tryon-open': {
       let oid = id;
       if (oid.startsWith('suggestion-')) {
