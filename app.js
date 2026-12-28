@@ -37,26 +37,57 @@ const STORES = [
   { name: 'זארה',     url: q => 'https://www.zara.com/il/he/search?searchTerm=' + encodeURIComponent(q) },
   { name: 'קסטרו',    url: q => 'https://www.castro.com/catalogsearch/result/?q=' + encodeURIComponent(q) },
 ];
-const WARDROBE_LABEL = { elazar: 'הארון של אלעזר', hodaya: 'הארון של הודיה' };
-const GENDER_WORD = { elazar: 'לגברים', hodaya: 'לנשים' };
+const STYLE_PROFILES = [
+  { id: 'casual',  name: 'קז׳ואל יומיומי' },
+  { id: 'elegant', name: 'אלגנטי' },
+  { id: 'sporty',  name: 'ספורטיבי' },
+  { id: 'street',  name: 'רחוב' },
+  { id: 'classic', name: 'קלאסי' },
+  { id: 'boho',    name: 'בוהו' },
+  { id: 'minimal', name: 'מינימליסטי' },
+];
+const STYLE_NAME = Object.fromEntries(STYLE_PROFILES.map(s => [s.id, s.name]));
 
 /* ---------- State ---------- */
 function emptyWardrobe(){ return { items: [], outfits: [], plans: {}, packing: [], wishlist: [], avatar: null }; }
+function emptyProfile(){ return { name: '', styles: [], onboarded: false }; }
 function loadState(){
+  const fallbackCity = { name: 'תל אביב', lat: 32.0853, lon: 34.7818 };
   try {
     const raw = localStorage.getItem(LS_KEY);
-    if (raw) { const s = JSON.parse(raw); if (s && s.wardrobes) return s; }
+    if (raw) {
+      const s = JSON.parse(raw);
+      if (s && s.wardrobe) { // current format: one personal wardrobe
+        if (!s.profile) s.profile = emptyProfile();
+        if (!s.lookFeedback) s.lookFeedback = {};
+        if (!s.city) s.city = fallbackCity;
+        if (!s.tab) s.tab = 'today';
+        return s;
+      }
+      if (s && s.wardrobes) { // legacy format (two named wardrobes) → migrate the first one's data
+        const first = s.wardrobes.elazar || s.wardrobes.hodaya || emptyWardrobe();
+        return {
+          wardrobe: first,
+          profile: emptyProfile(),
+          lookFeedback: {},
+          city: s.city || fallbackCity,
+          tab: s.tab || 'today',
+        };
+      }
+    }
   } catch(e) {}
   return {
-    wardrobes: { elazar: emptyWardrobe(), hodaya: emptyWardrobe() },
-    current: 'elazar',
-    city: { name: 'תל אביב', lat: 32.0853, lon: 34.7818 },
+    wardrobe: emptyWardrobe(),
+    profile: emptyProfile(),
+    lookFeedback: {},
+    city: fallbackCity,
     tab: 'today',
   };
 }
 let state = loadState();
 function save(){ try { localStorage.setItem(LS_KEY, JSON.stringify(state)); } catch(e){ toast('אזהרה: אחסון המכשיר מלא, ייתכן שתמונות חדשות לא יישמרו'); } }
-function W(){ return state.wardrobes[state.current]; }
+function W(){ return state.wardrobe; }
+function wardrobeTitle(){ return state.profile && state.profile.name ? 'הארון של ' + state.profile.name : 'הארון שלי'; }
 function uid(){ return Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
 
 /* ---------- Dates & weather ---------- */
@@ -205,22 +236,93 @@ function pickCombos(weather){
 }
 function comboKey(combo){ return combo.map(i => i.id).sort().join('|'); }
 
-/* ---------- Shopping looks ---------- */
-function shoppingLooks(weather){
-  const g = GENDER_WORD[state.current];
-  const temp = weather ? weather.high : 22;
-  const cold = temp < 17, mid = temp >= 17 && temp < 24;
-  const defs = cold ? [
-    { name: 'לוק חורפי חם', items: [ ['מעיל פוך ' + g, 'outer'], ['סוודר סרוג ' + g, 'top'], ['מכנסיים מחויטים ' + g, 'bottom'], ['מגפיים ' + g, 'shoes'] ] },
-    { name: 'לוק שכבות עירוני', items: [ ['ז׳קט עור ' + g, 'outer'], ['חולצת גולף ' + g, 'top'], ['ג׳ינס כהה ' + g, 'bottom'], ['סניקרס ' + g, 'shoes'] ] },
-  ] : mid ? [
-    { name: 'לוק מעבר נינוח', items: [ ['בלייזר קליל ' + g, 'outer'], ['חולצה מכופתרת ' + g, 'top'], ['מכנסי צ׳ינו ' + g, 'bottom'], ['נעלי מוקסין ' + g, 'shoes'] ] },
-    { name: 'לוק יומיומי נקי', items: [ ['חולצת טי איכותית ' + g, 'top'], ['ג׳ינס ישר ' + g, 'bottom'], ['סניקרס לבנות ' + g, 'shoes'] ] },
-  ] : [
-    { name: 'לוק קיץ קליל', items: [ ['חולצת פשתן ' + g, 'top'], ['מכנסיים קצרים ' + g, 'bottom'], ['סנדלים ' + g, 'shoes'] ] },
-    { name: 'לוק קיץ עירוני', items: [ ['חולצת טי ' + g, 'top'], ['מכנסי בד קלילים ' + g, 'bottom'], ['סניקרס ' + g, 'shoes'] ] },
-  ];
-  return defs.map(d => ({ name: d.name, items: d.items.map(([q, cat]) => ({ query: q, category: cat })) }));
+/* ---------- Shopping looks (מאגר לוקים אמיתיים, מאומתים בחנות) ----------
+   כל פריט: שם מוצר אמיתי, חנות, מחיר, תמונה מדף המוצר וקישור ישיר לעמוד המוצר.
+   verifiedAt = תאריך האימות האחרון של כל הקישורים והמחירים במאגר.
+   לרענון: עוברים על כל פריט, מוודאים שהקישור חי והמחיר עדכני, ומעדכנים verifiedAt. */
+const LOOKS_VERIFIED_AT = '2026-12-29';
+const TX = 'טרמינל X';
+const TXIMG = 'https://media.terminalx.com/pub/media/catalog/product/cache/f112238e8de94b6d480bd02e7a9501b8/';
+const SHOP_LOOKS = [
+  { id: 'm1', name: 'חורף חם בעיר', gender: 'male', styles: ['casual', 'street'], palette: ['שחור', 'לבן'], tempMin: -5, tempMax: 16,
+    items: [
+      { name: 'מעיל פוך Downtown II — AZTEC', store: TX, price: 399, category: 'outer', color: 'שחור', url: 'https://www.terminalx.com/W723620008', img: TXIMG + 'w/7/w723620008-11731329481.jpg' },
+      { name: 'סוודר סריג צווארון עגול שחור — ONLY & SONS', store: TX, price: 149.90, category: 'top', color: 'שחור', url: 'https://www.terminalx.com/K268900001', img: TXIMG + 'k/2/k268900001-11797934054.jpg' },
+      { name: 'ג׳ינס סקיני שחור — MANGO', store: TX, price: 107.96, category: 'bottom', color: 'שחור', url: 'https://www.terminalx.com/r597540001', img: TXIMG + 'r/5/r597540001-11767871503.jpg' },
+      { name: 'סניקרס Air Force 1 \'07 LV8 לבנות — NIKE', store: TX, price: 549.90, category: 'shoes', color: 'לבן', url: 'https://www.terminalx.com/r741890001', img: TXIMG + 'r/7/r741890001-11771244404.jpg' },
+    ] },
+  { id: 'm2', name: 'אלגנטי נקי', gender: 'male', styles: ['elegant', 'classic', 'minimal'], palette: ['שחור', 'אפור', 'לבן'], tempMin: 8, tempMax: 22,
+    items: [
+      { name: 'בלייזר בגזרה מחויטת שחור — TERMINAL X', store: TX, price: 199.92, category: 'outer', color: 'שחור', url: 'https://www.terminalx.com/r925230001', img: TXIMG + 'r/9/r925230001-11793801105.jpg' },
+      { name: 'סוודר גולף סריג דק שחור — MANGO', store: TX, price: 399.90, category: 'top', color: 'שחור', url: 'https://www.terminalx.com/k130900001', img: TXIMG + 'k/1/k130900001-11795685704.jpg' },
+      { name: 'מכנסי צ׳ינו אפור כהה — JACK AND JONES', store: TX, price: 119.90, category: 'bottom', color: 'אפור', url: 'https://www.terminalx.com/brands/jack-and-jones/K268490001', img: TXIMG + 'k/2/k268490001-11797872227.jpg' },
+      { name: 'סניקרס Air Force 1 \'07 LV8 לבנות — NIKE', store: TX, price: 549.90, category: 'shoes', color: 'לבן', url: 'https://www.terminalx.com/r741890001', img: TXIMG + 'r/7/r741890001-11771244404.jpg' },
+    ] },
+  { id: 'm3', name: 'ספורט נינוח', gender: 'male', styles: ['sporty', 'casual', 'street'], palette: ['לבן', 'שחור'], tempMin: 10, tempMax: 24,
+    items: [
+      { name: 'סווטשירט קפוצ׳ון אוף ווייט — FUNKY BUDDHA', store: TX, price: 199.90, category: 'top', color: 'לבן', url: 'https://www.terminalx.com/k408780002', img: TXIMG + 'k/4/k408780002-11797420905.jpg' },
+      { name: 'מכנסי טרנינג ג׳וגר אוף ווייט — FUNKY BUDDHA', store: TX, price: 159.90, category: 'bottom', color: 'לבן', url: 'https://www.terminalx.com/K408910002', img: TXIMG + 'k/4/k408910002-11797420905.jpg' },
+      { name: 'סניקרס Air Force 1 \'07 LV8 לבנות — NIKE', store: TX, price: 549.90, category: 'shoes', color: 'לבן', url: 'https://www.terminalx.com/r741890001', img: TXIMG + 'r/7/r741890001-11771244404.jpg' },
+    ] },
+  { id: 'w1', name: 'קלאסי חורפי', gender: 'female', styles: ['classic', 'elegant', 'minimal'], palette: ['אפור', 'בז׳', 'שחור'], tempMin: -5, tempMax: 18,
+    items: [
+      { name: 'מעיל ארוך עם דשים אפור כהה — MANGO', store: TX, price: 599.90, category: 'outer', color: 'אפור', url: 'https://www.terminalx.com/k277260008', img: TXIMG + 'k/2/k277260008-11797331158.jpg' },
+      { name: 'סוודר צמר צווארון עגול בז׳ — MANGO', store: TX, price: 229.90, category: 'top', color: 'בז׳', url: 'https://www.terminalx.com/k125360008', img: TXIMG + 'k/1/k125360008-11795024504.jpg' },
+      { name: 'ג׳ינס JESSIE שחור — MANGO', store: TX, price: 139.95, category: 'bottom', color: 'שחור', url: 'https://www.terminalx.com/r995920001', img: TXIMG + 'r/9/r995920001-11795414207.jpg' },
+      { name: 'מגפיים מחודדים עקב נמוך שחורים — TERMINAL X', store: TX, price: 174.93, category: 'shoes', color: 'שחור', url: 'https://www.terminalx.com/K010310001', img: TXIMG + 'k/0/k010310001-11797148537.jpg' },
+    ] },
+  { id: 'w2', name: 'קז׳ואל חורפי', gender: 'female', styles: ['casual', 'sporty'], palette: ['כחול', 'שחור', 'לבן'], tempMin: -5, tempMax: 15,
+    items: [
+      { name: 'מעיל פוך ארוך Brooklyn כחול עננים — AZTEC', store: TX, price: 599, category: 'outer', color: 'כחול', url: 'https://www.terminalx.com/w723892078', img: TXIMG + 'w/7/w723892078-11731329950.jpg' },
+      { name: 'סוודר סריג צווארון V שחור — AMERICAN EAGLE', store: TX, price: 119.94, category: 'top', color: 'שחור', url: 'https://www.terminalx.com/k384655064?color=9110', img: TXIMG + 'k/3/k384655064-11796843710.jpg' },
+      { name: 'ג׳ינס בגזרה ישרה ג׳ינס כהה — VERO MODA', store: TX, price: 209.90, category: 'bottom', color: 'ג׳ינס', url: 'https://www.terminalx.com/Z283310001', img: TXIMG + 'z/2/z283310001-11641982390.jpg' },
+      { name: 'סניקרס Air Force 1 \'07 לבנות — NIKE', store: TX, price: 549.90, category: 'shoes', color: 'לבן', url: 'https://www.terminalx.com/w499350001?color=8326', img: TXIMG + 'w/4/w499350001-11756884820.jpg' },
+    ] },
+  { id: 'w3', name: 'בורדו לערב', gender: 'female', styles: ['elegant', 'boho'], palette: ['בורדו', 'שחור'], tempMin: 8, tempMax: 20,
+    items: [
+      { name: 'סוודר סרוג צמות בורדו — STRONGFUL', store: TX, price: 180, category: 'top', color: 'בורדו', url: 'https://www.terminalx.com/brands/strongful/K438630001', img: TXIMG + 'k/4/k438630001-11797927678.jpg' },
+      { name: 'ג׳ינס ארוך בגזרה ישרה שחור — ONLY', store: TX, price: 119.96, category: 'bottom', color: 'שחור', url: 'https://www.terminalx.com/default-category/r478690002', img: TXIMG + 'r/4/r478690002-11766992823.jpg' },
+      { name: 'מגפוני עקב ״אודל״ בורדו — BLACK X WHITE', store: TX, price: 299.25, category: 'shoes', color: 'בורדו', url: 'https://www.terminalx.com/r466250017', img: TXIMG + 'r/4/r466250017-11795437605.jpg' },
+    ] },
+];
+/* משפחות צבע להתאמת "יש לך בארון" מול צבעי הפריטים בארון (שמות מהפלטה) */
+const COLOR_FAMILIES = {
+  'שחור': ['שחור'], 'לבן': ['לבן'], 'אפור': ['אפור'],
+  'כחול': ['כחול', 'תכלת', 'ג׳ינס'], 'ג׳ינס': ['ג׳ינס', 'כחול', 'תכלת'],
+  'בז׳': ['בז׳', 'חום', 'חאקי'], 'בורדו': ['בורדו', 'אדום'],
+  'ורוד': ['ורוד'], 'ירוק': ['ירוק', 'חאקי'], 'צהוב': ['צהוב', 'כתום'],
+};
+function ownedFor(lookItem){
+  const fam = COLOR_FAMILIES[lookItem.color] || [lookItem.color];
+  return W().items.find(i => !i.inLaundry && i.category === lookItem.category && fam.includes(i.colorName)) || null;
+}
+function fmtPrice(n){ return '₪' + (Math.round(n * 100) / 100).toLocaleString('he-IL', { maximumFractionDigits: 2 }); }
+function lookScore(look, weather){
+  let s = 0;
+  const myStyles = (state.profile && state.profile.styles) || [];
+  s += look.styles.filter(x => myStyles.includes(x)).length * 10; // התאמת סגנון לפרופיל
+  const t = weather ? weather.high : 20;
+  if (t >= look.tempMin && t <= look.tempMax) s += 6;              // התאמה למזג האוויר היום
+  else s -= Math.min(6, Math.abs(t < look.tempMin ? look.tempMin - t : t - look.tempMax) / 2);
+  const fb = state.lookFeedback ? state.lookFeedback[look.id] : null;
+  if (fb === 'like') s += 5;                                       // משוב קודם של המשתמש
+  if (fb === 'dislike') s -= 8;
+  return s;
+}
+function buildLooks(weather){
+  const av = W().avatar;
+  const gender = av && av.gender ? av.gender : null;
+  let pool = SHOP_LOOKS.filter(l => l.items.every(it => it.name && it.price > 0 && it.img && it.url));
+  if (gender) pool = pool.filter(l => l.gender === gender);
+  return pool
+    .map(l => {
+      const items = l.items.map(it => ({ ...it, owned: ownedFor(it) }));
+      const total = items.reduce((sum, it) => sum + it.price, 0);
+      const missing = items.filter(it => !it.owned);
+      const missingTotal = missing.reduce((sum, it) => sum + it.price, 0);
+      return { ...l, items, total, missing, missingTotal, score: lookScore(l, weather) };
+    })
+    .sort((a, b) => b.score - a.score);
 }
 
 /* ---------- Rendering ---------- */
@@ -260,7 +362,8 @@ function outfitCardHTML(outfit, opts){
 }
 
 async function render(){
-  document.querySelectorAll('.ws-btn').forEach(b => b.classList.toggle('active', b.dataset.wardrobe === state.current));
+  const wsLabel = document.getElementById('ws-label');
+  if (wsLabel) wsLabel.textContent = wardrobeTitle();
   document.querySelectorAll('.nav-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === state.tab));
   if (state.tab === 'today') return renderToday();
   if (state.tab === 'wardrobe') return renderWardrobe();
@@ -279,7 +382,7 @@ async function renderToday(){
   const combos = weather !== null || true ? pickCombos(weather) : [];
   const suggestion = combos.length ? { id: 'suggestion-0', name: 'הצעת הסטייליסט להיום', itemIds: combos[0].map(i => i.id) } : null;
   view.innerHTML =
-    '<section class="hero"><div class="hero-kicker">' + esc(WARDROBE_LABEL[state.current]) + ' · ' + dayLabel(ds) + ' ' + fmtDate(ds) + '</div>' +
+    '<section class="hero"><div class="hero-kicker">' + esc(wardrobeTitle()) + ' · ' + dayLabel(ds) + ' ' + fmtDate(ds) + '</div>' +
     '<h1>מה לובשים <em>היום?</em></h1>' +
     '<div class="hero-sub">' + (weather ? esc(state.city.name) + ': ' + esc(weather.label) + ', ' + weather.low + '°–' + weather.high + '°' + (weather.rain ? ' · סיכוי לגשם ' + weather.rain + '%' : '')
                                        : weatherFailed ? 'לא הצלחתי לטעון תחזית כרגע — ההצעות לפי מזג אוויר ניטרלי'
@@ -297,14 +400,26 @@ async function renderToday(){
   if (!weatherDays && !weatherFailed) { fetchWeather().then(d => { weatherDays = d; if (state.tab === 'today' || state.tab === 'plan') render(); }).catch(() => { weatherFailed = true; if (state.tab === 'today') render(); }); }
 }
 function shopLooksHTML(weather){
-  return shoppingLooks(weather).map((look, li) =>
-    '<div class="outfit-card"><h3>' + esc(look.name) + '</h3>' +
+  const looks = lastLooks;
+  if (!looks.length) return '<div class="empty">אין כרגע לוקים מאומתים להצגה.</div>';
+  return looks.map((look, li) => {
+    const fb = state.lookFeedback ? state.lookFeedback[look.id] : null;
+    return '<div class="outfit-card"><h3>' + esc(look.name) + '</h3>' +
+    '<div class="small" style="margin-bottom:6px">' + look.styles.map(s => esc(STYLE_NAME[s] || s)).join(' · ') + ' · סך הכול ' + fmtPrice(look.total) + '</div>' +
     look.items.map(it =>
-      '<div class="shop-item"><span class="grow">' + CAT_ICON[it.category] + ' ' + esc(it.query) + '</span>' +
-      STORES.slice(0, 2).map(s => '<a class="store-link" target="_blank" rel="noopener" href="' + s.url(it.query) + '">' + s.name + '</a>').join('') + '</div>').join('') +
-    '<div class="small">המחירים והמלאי באתרי החנויות, בקישורי החיפוש.</div>' +
-    '<div class="card-actions"><button class="btn btn-ghost" data-act="look-to-wishlist" data-idx="' + li + '">הוסף הכול לרשימת המשאלות</button></div></div>'
-  ).join('');
+      '<div class="shop-item"><img class="look-img" src="' + it.img + '" alt="" loading="lazy">' +
+      '<span class="grow">' + esc(it.name) + '<br><span class="small">' + esc(it.store) + ' · ' + fmtPrice(it.price) + '</span>' +
+      (it.owned ? '<br><span class="owned-badge">יש לך בארון ✓ (' + esc(it.owned.name) + ')</span>' : '') + '</span>' +
+      (it.owned ? '' : '<a class="store-link" target="_blank" rel="noopener" href="' + it.url + '">למוצר</a>') + '</div>').join('') +
+    (look.missing.length < look.items.length
+      ? '<div class="small">לקנייה נשארו ' + look.missing.length + ' פריטים: <b>' + fmtPrice(look.missingTotal) + '</b> (השאר כבר יש לך בארון)</div>'
+      : '<div class="small">מחירי החנות כפי שאומתו ב־' + LOOKS_VERIFIED_AT + '; המלאי והמחיר הסופי באתר החנות.</div>') +
+    '<div class="card-actions">' +
+    (look.missing.length ? '<button class="btn btn-yellow" data-act="look-to-wishlist" data-idx="' + li + '">הוסף רק את החסרים למשאלות</button>' : '<span class="small">🎉 כל הלוק כבר אצלך בארון</span>') +
+    '<button class="btn ' + (fb === 'like' ? 'btn-primary' : 'btn-ghost') + '" data-act="look-like" data-idx="' + li + '">💛 הסגנון שלי</button>' +
+    '<button class="btn ' + (fb === 'dislike' ? 'btn-danger' : 'btn-ghost') + '" data-act="look-dislike" data-idx="' + li + '">לא הסגנון שלי</button>' +
+    '</div></div>';
+  }).join('');
 }
 
 let catFilter = 'all';
@@ -312,7 +427,7 @@ function renderWardrobe(){
   const w = W();
   const items = w.items.filter(i => catFilter === 'all' || i.category === catFilter);
   view.innerHTML =
-    '<h1 class="page-title">' + esc(WARDROBE_LABEL[state.current]) + '</h1>' +
+    '<h1 class="page-title">' + esc(wardrobeTitle()) + '</h1>' +
     '<div class="chips"><button class="chip ' + (catFilter === 'all' ? 'active' : '') + '" data-act="cat-filter" data-id="all">הכול</button>' +
     CATEGORIES.map(c => '<button class="chip ' + (catFilter === c.id ? 'active' : '') + '" data-act="cat-filter" data-id="' + c.id + '">' + c.icon + ' ' + c.name + '</button>').join('') + '</div>' +
     (items.length ?
@@ -409,7 +524,7 @@ function renderWishlist(){
   view.innerHTML = backBtn() + '<h1 class="page-title">רשימת משאלות</h1>' +
     (w.wishlist.length ? w.wishlist.map(x =>
       '<div class="list-row ' + (x.bought ? 'done' : '') + '"><button class="check ' + (x.bought ? 'on' : '') + '" data-act="wish-toggle" data-id="' + x.id + '">' + (x.bought ? '✓' : '') + '</button>' +
-      '<span class="grow">' + esc(x.name) + (x.link ? '<br><a class="small" target="_blank" rel="noopener" href="' + esc(x.link) + '">קישור קנייה</a>' : '') + '</span>' +
+      '<span class="grow">' + esc(x.name) + (x.price ? '<br><span class="small">' + fmtPrice(x.price) + '</span>' : '') + (x.link ? '<br><a class="small" target="_blank" rel="noopener" href="' + esc(x.link) + '">קישור קנייה</a>' : '') + '</span>' +
       '<button class="btn btn-ghost" data-act="wish-link" data-id="' + x.id + '">קישור</button>' +
       '<button class="btn btn-danger" data-act="wish-delete" data-id="' + x.id + '">✕</button></div>').join('')
     : '<div class="empty">הרשימה ריקה. ראיתם משהו שאתם רוצים? הוסיפו אותו כאן.</div>') +
@@ -418,6 +533,10 @@ function renderWishlist(){
 
 function renderSettings(){
   view.innerHTML = backBtn() + '<h1 class="page-title">הגדרות ופרטיות</h1>' +
+    '<div class="outfit-card"><h3>🎨 הסטייל שלי</h3>' +
+    '<div class="small" style="margin-bottom:8px">' + (state.profile.name ? 'שם: <b>' + esc(state.profile.name) + '</b><br>' : '') +
+    'סגנונות: <b>' + ((state.profile.styles || []).map(s => STYLE_NAME[s] || s).join(', ') || 'טרם נבחרו') + '</b>. הסטייליסט מדרג לפיהם את הלוקים לקנייה.</div>' +
+    '<button class="btn btn-primary" data-act="profile-edit">ערוך שם וסגנון</button></div>' +
     '<div class="outfit-card"><h3>🌦️ עיר לתחזית מזג האוויר</h3>' +
     '<div class="small" style="margin-bottom:8px">העיר הנוכחית: <b>' + esc(state.city.name) + '</b>. הסטייליסט והתכנון השבועי משתמשים בתחזית של העיר הזו (מקור: Open-Meteo).</div>' +
     '<button class="btn btn-primary" data-act="city-change">שנה עיר</button></div>' +
@@ -425,15 +544,26 @@ function renderSettings(){
     '<p class="small" style="line-height:1.6">בגרסת הווב העצמאית הזו, <b>כל הנתונים — תמונות הבגדים, השילובים, התכנון והאווטאר — נשמרים מקומית על המכשיר שלכם בלבד</b> (אחסון מקומי של הדפדפן). אין שרת, אין חשבון ואין שליחה של התמונות לשום גורם. הסרת הרקע מהתמונות מתבצעת בתוך הדפדפן במכשיר. שם העיר שבחרתם נשלח לשירות מזג האוויר Open-Meteo כדי לקבל תחזית. קישורי הקנייה מובילים לאתרי חנויות חיצוניים.</p>' +
     '<p><a class="store-link" href="privacy/" target="_blank" rel="noopener">מדיניות הפרטיות המלאה</a></p></div>' +
     '<div class="outfit-card"><h3>🗑️ מחיקת כל הנתונים</h3>' +
-    '<p class="small">מוחק את שני הארונות, השילובים, הרשימות והאווטאר מהמכשיר הזה. אי אפשר לשחזר.</p>' +
+    '<p class="small">מוחק את הארון, השילובים, הרשימות והאווטאר מהמכשיר הזה. אי אפשר לשחזר.</p>' +
     '<button class="btn btn-danger" data-act="wipe">מחק הכול מהמכשיר</button></div>';
 }
 
 /* ---------- Avatar & try-on ---------- */
 const SKIN_TONES = ['#FFE0BD', '#F1C27D', '#E0AC69', '#C68642', '#8D5524'];
 const HAIR_COLORS = ['#1B1B1B', '#4A2F1B', '#8A5A2B', '#B5522D', '#C0C0C0'];
+/* בונה האווטאר מתחיל תמיד בבחירת מין; אפשרויות השיער/זקן תלויות במין */
+const AVATAR_GENDERS = [ { id: 'male', name: 'גבר' }, { id: 'female', name: 'אישה' } ];
+const HAIR_BY_GENDER = {
+  male:   [['short', 'קצר'], ['curly', 'מתולתל'], ['long', 'ארוך'], ['bald', 'בלי שיער']],
+  female: [['long', 'ארוך'], ['short', 'קצר'], ['curly', 'מתולתל'], ['bun', 'אסוף'], ['bald', 'בלי שיער']],
+};
+const BEARD_OPTS = [['none', 'בלי זקן'], ['short', 'זקן קצר'], ['full', 'זקן מלא']];
+const AVATAR_DEFAULTS = {
+  male:   { hair: 'short', body: 'regular', beard: 'none' },
+  female: { hair: 'long',  body: 'regular', beard: 'none' },
+};
 function avatarSVG(av, size){
-  av = av || { skin: SKIN_TONES[1], hair: 'short', hairColor: HAIR_COLORS[0], body: 'regular' };
+  av = av || { gender: 'male', skin: SKIN_TONES[1], hair: 'short', hairColor: HAIR_COLORS[0], body: 'regular', beard: 'none' };
   const bw = av.body === 'slim' ? 62 : av.body === 'wide' ? 92 : 76;
   const x = 115 - bw / 2;
   let hair = '';
@@ -441,12 +571,15 @@ function avatarSVG(av, size){
   if (av.hair === 'long') hair = '<path d="M90 40 a25 25 0 0 1 50 0 l4 74 a8 8 0 0 1 -16 0 l0 -52 a13 13 0 0 0 -26 0 l0 52 a8 8 0 0 1 -16 0 z" fill="' + av.hairColor + '"/>';
   if (av.hair === 'curly') hair = '<circle cx="97" cy="42" r="11" fill="' + av.hairColor + '"/><circle cx="115" cy="34" r="12" fill="' + av.hairColor + '"/><circle cx="133" cy="42" r="11" fill="' + av.hairColor + '"/>';
   if (av.hair === 'bun') hair = '<circle cx="115" cy="18" r="10" fill="' + av.hairColor + '"/><path d="M92 52 a23 23 0 0 1 46 0 l0 -6 a23 20 0 0 0 -46 0 z" fill="' + av.hairColor + '"/>';
+  let beard = '';
+  if (av.gender === 'male' && av.beard === 'short') beard = '<path d="M97 63 a18 13 0 0 0 36 0 l-2 7 a20 9 0 0 1 -32 0 z" fill="' + av.hairColor + '"/>';
+  if (av.gender === 'male' && av.beard === 'full') beard = '<path d="M92 52 a23 23 0 0 0 46 0 l-4 20 a22 12 0 0 1 -38 0 z" fill="' + av.hairColor + '"/>';
   return '<svg class="avatar-svg" viewBox="0 0 230 340" width="230" height="340" aria-label="אווטאר">' +
     '<rect x="' + x + '" y="86" width="' + bw + '" height="112" rx="18" fill="#D8D8D8"/>' +
     '<rect x="' + (x + 6) + '" y="196" width="' + (bw/2 - 8) + '" height="106" rx="10" fill="#BDBDBD"/>' +
     '<rect x="' + (x + bw/2 + 2) + '" y="196" width="' + (bw/2 - 8) + '" height="106" rx="10" fill="#B0B0B0"/>' +
     '<ellipse cx="103" cy="312" rx="16" ry="6" fill="#8A8A8A"/><ellipse cx="127" cy="312" rx="16" ry="6" fill="#8A8A8A"/>' +
-    '<circle cx="115" cy="56" r="24" fill="' + av.skin + '"/>' + hair +
+    '<circle cx="115" cy="56" r="24" fill="' + av.skin + '"/>' + beard + hair +
     '<circle cx="107" cy="56" r="2.4" fill="#333"/><circle cx="123" cy="56" r="2.4" fill="#333"/>' +
     '<path d="M108 68 q7 5 14 0" stroke="#333" stroke-width="2" fill="none" stroke-linecap="round"/></svg>';
 }
@@ -554,23 +687,53 @@ function planPickSheet(date){
     '<div class="row-btns"><button class="btn btn-ghost" data-act="sheet-close">סגור</button></div>');
 }
 
+let profileDraft = null; // { name, styles:Set }
+function profileSheet(){
+  profileDraft = { name: state.profile.name || '', styles: new Set(state.profile.styles || []) };
+  drawProfileSheet();
+}
+function drawProfileSheet(){
+  const first = !state.profile.onboarded;
+  openSheet(sheetTitle(first ? 'ברוכים הבאים לארון שלי 👕' : 'הסטייל שלי') +
+    (first ? '<p class="small">כמה בחירות קצרות, והסטייליסט יתאים לכם לוקים והצעות. הכול נשמר רק במכשיר הזה.</p>' : '') +
+    '<div class="field"><label>שם פרטי (לא חובה — יוצג כ״הארון של…״)</label><input id="p-name" value="' + esc(profileDraft.name) + '" placeholder="למשל: נועה"></div>' +
+    '<div class="field"><label>הסגנון שלי (בחרו 1–2)</label><div class="chips">' +
+    STYLE_PROFILES.map(s => '<button class="chip' + (profileDraft.styles.has(s.id) ? ' active' : '') + '" data-act="style-toggle" data-v="' + s.id + '">' + s.name + '</button>').join('') + '</div>' +
+    '<p class="small">הלוקים לקנייה וההצעות יידורגו קודם לפי הסגנונות שבחרתם ולפי מזג האוויר בעיר שלכם.</p></div>' +
+    '<div class="row-btns"><button class="btn btn-primary" data-act="profile-save">' + (first ? 'מתחילים' : 'שמירה') + '</button>' +
+    (first ? '' : '<button class="btn btn-ghost" data-act="sheet-close">ביטול</button>') + '</div>');
+}
+
 let avatarDraft = null;
 function avatarSheet(){
-  avatarDraft = W().avatar ? { ...W().avatar } : { skin: SKIN_TONES[1], hair: 'short', hairColor: HAIR_COLORS[0], body: 'regular' };
+  avatarDraft = W().avatar ? { ...W().avatar } : { gender: null, skin: SKIN_TONES[1], hair: 'short', hairColor: HAIR_COLORS[0], body: 'regular', beard: 'none' };
   drawAvatarSheet();
 }
 function drawAvatarSheet(){
   const av = avatarDraft;
-  openSheet(sheetTitle('האווטאר שלי') +
-    '<div class="avatar-card"><div class="tryon-stage" style="height:340px">' + avatarSVG(av) + '</div>' +
+  let html = sheetTitle('האווטאר שלי') +
+    '<div class="avatar-card"><div class="tryon-stage" style="height:340px">' + avatarSVG(av.gender ? av : null) + '</div>' +
     '<p class="small" style="text-align:center">האווטאר הוא דמות להמחשה, לבניית מדידות וירטואליות של שילובים.</p></div>' +
+    /* שלב 1 — קודם כול בוחרים מין; המאפיינים מופיעים רק אחר כך ומתאימים למין */
+    '<div class="field"><label>שלב 1: גבר או אישה?</label><div class="chips">' +
+      AVATAR_GENDERS.map(g => '<button class="chip' + (av.gender === g.id ? ' active' : '') + '" data-act="av-gender" data-v="' + g.id + '">' + g.name + '</button>').join('') + '</div></div>';
+  if (!av.gender) {
+    html += '<p class="small">בחרו גבר או אישה כדי להמשיך למאפיינים — תסרוקות, זקן ומבנה גוף מותאמים לבחירה.</p>' +
+      '<div class="row-btns"><button class="btn btn-ghost" data-act="sheet-close">ביטול</button></div>';
+    openSheet(html);
+    return;
+  }
+  html +=
     '<div class="field"><label>גוון עור</label><div class="swatch-row">' + SKIN_TONES.map(s => '<button class="swatch' + (av.skin === s ? ' active' : '') + '" data-act="av-skin" data-v="' + s + '" style="background:' + s + '"></button>').join('') + '</div></div>' +
     '<div class="field"><label>שיער</label><div class="chips">' +
-      [['short','קצר'],['long','ארוך'],['curly','מתולתל'],['bun','אסוף'],['bald','בלי']].map(([v, n]) => '<button class="chip' + (av.hair === v ? ' active' : '') + '" data-act="av-hair" data-v="' + v + '">' + n + '</button>').join('') + '</div></div>' +
+      HAIR_BY_GENDER[av.gender].map(([v, n]) => '<button class="chip' + (av.hair === v ? ' active' : '') + '" data-act="av-hair" data-v="' + v + '">' + n + '</button>').join('') + '</div></div>' +
     '<div class="field"><label>צבע שיער</label><div class="swatch-row">' + HAIR_COLORS.map(s => '<button class="swatch' + (av.hairColor === s ? ' active' : '') + '" data-act="av-haircolor" data-v="' + s + '" style="background:' + s + '"></button>').join('') + '</div></div>' +
+    (av.gender === 'male' ? '<div class="field"><label>זקן</label><div class="chips">' +
+      BEARD_OPTS.map(([v, n]) => '<button class="chip' + (av.beard === v ? ' active' : '') + '" data-act="av-beard" data-v="' + v + '">' + n + '</button>').join('') + '</div></div>' : '') +
     '<div class="field"><label>מבנה גוף</label><div class="chips">' +
       [['slim','רזה'],['regular','רגיל'],['wide','רחב']].map(([v, n]) => '<button class="chip' + (av.body === v ? ' active' : '') + '" data-act="av-body" data-v="' + v + '">' + n + '</button>').join('') + '</div></div>' +
-    '<div class="row-btns"><button class="btn btn-primary" data-act="avatar-save">שמור אווטאר</button><button class="btn btn-ghost" data-act="sheet-close">ביטול</button></div>');
+    '<div class="row-btns"><button class="btn btn-primary" data-act="avatar-save">שמור אווטאר</button><button class="btn btn-ghost" data-act="sheet-close">ביטול</button></div>';
+  openSheet(html);
 }
 
 function citySheet(){
@@ -602,8 +765,6 @@ document.addEventListener('click', async e => {
   const el = e.target.closest('[data-act]');
   const navBtn = e.target.closest('.nav-btn');
   if (navBtn) { state.tab = navBtn.dataset.tab; ui.morePage = 'menu'; save(); render(); return; }
-  const wsBtn = e.target.closest('.ws-btn');
-  if (wsBtn) { state.current = wsBtn.dataset.wardrobe; save(); render(); return; }
   if (!el) return;
   const act = el.dataset.act, id = el.dataset.id;
 
@@ -717,8 +878,36 @@ document.addEventListener('click', async e => {
     /* --- shopping looks --- */
     case 'look-to-wishlist': {
       const look = lastLooks[Number(el.dataset.idx)];
-      if (look) { look.items.forEach(it => W().wishlist.push({ id: uid(), name: it.query, link: STORES[0].url(it.query), bought: false })); save(); toast('הלוק נוסף לרשימת המשאלות 💛'); }
+      if (look && look.missing.length) {
+        look.missing.forEach(it => W().wishlist.push({ id: uid(), name: it.name, link: it.url, price: it.price, bought: false }));
+        save(); toast('הפריטים החסרים נוספו לרשימת המשאלות 💛');
+      }
       break;
+    }
+    case 'look-like': case 'look-dislike': {
+      const look = lastLooks[Number(el.dataset.idx)];
+      if (look) {
+        const val = act === 'look-like' ? 'like' : 'dislike';
+        state.lookFeedback[look.id] = state.lookFeedback[look.id] === val ? null : val;
+        save(); render();
+      }
+      break;
+    }
+
+    /* --- style profile --- */
+    case 'profile-edit': profileSheet(); break;
+    case 'style-toggle': {
+      const v = el.dataset.v;
+      const nameInput = document.getElementById('p-name'); if (nameInput) profileDraft.name = nameInput.value;
+      if (profileDraft.styles.has(v)) profileDraft.styles.delete(v);
+      else if (profileDraft.styles.size < 2) profileDraft.styles.add(v);
+      else toast('אפשר לבחור עד שני סגנונות');
+      drawProfileSheet(); break;
+    }
+    case 'profile-save': {
+      const nameInput = document.getElementById('p-name');
+      state.profile = { name: nameInput ? nameInput.value.trim() : profileDraft.name, styles: [...profileDraft.styles], onboarded: true };
+      save(); closeSheet(); toast('הפרופיל נשמר ✓'); render(); break;
     }
 
     /* --- more pages --- */
@@ -789,6 +978,15 @@ document.addEventListener('click', async e => {
 
     /* --- avatar / tryon --- */
     case 'avatar-edit': avatarSheet(); break;
+    case 'av-gender': {
+      const g = el.dataset.v;
+      if (avatarDraft.gender !== g) {
+        /* החלפת מין מאפסת את מאפייני השיער/גוף/זקן לברירת המחדל של המין החדש */
+        avatarDraft = { ...avatarDraft, gender: g, ...AVATAR_DEFAULTS[g] };
+      }
+      drawAvatarSheet(); break;
+    }
+    case 'av-beard': avatarDraft.beard = el.dataset.v; drawAvatarSheet(); break;
     case 'av-skin': avatarDraft.skin = el.dataset.v; drawAvatarSheet(); break;
     case 'av-hair': avatarDraft.hair = el.dataset.v; drawAvatarSheet(); break;
     case 'av-haircolor': avatarDraft.hairColor = el.dataset.v; drawAvatarSheet(); break;
@@ -859,10 +1057,14 @@ const _renderToday = renderToday;
 renderToday = async function(){
   const w = weatherDays ? weatherDays[todayStr()] : null;
   lastCombos = pickCombos(w);
-  lastLooks = shoppingLooks(w);
+  lastLooks = buildLooks(w);
   return _renderToday();
 };
 
 /* ---------- Init ---------- */
 render();
+if (!state.profile.onboarded) {
+  /* פתיחה ראשונה: שם פרטי (לא חובה) + בחירת סגנון, פעם אחת */
+  setTimeout(() => { if (!state.profile.onboarded) profileSheet(); }, 400);
+}
 fetchWeather().then(d => { weatherDays = d; render(); }).catch(() => { weatherFailed = true; if (state.tab === 'today') render(); });
