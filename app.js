@@ -561,35 +561,255 @@ const HAIR_COLORS = ['#1B1B1B', '#4A2F1B', '#8A5A2B', '#B5522D', '#C0C0C0'];
 /* בונה האווטאר מתחיל תמיד בבחירת מין; אפשרויות השיער/זקן תלויות במין */
 const AVATAR_GENDERS = [ { id: 'male', name: 'גבר' }, { id: 'female', name: 'אישה' } ];
 const HAIR_BY_GENDER = {
-  male:   [['short', 'קצר'], ['curly', 'מתולתל'], ['long', 'ארוך'], ['bald', 'בלי שיער']],
-  female: [['long', 'ארוך'], ['short', 'קצר'], ['curly', 'מתולתל'], ['bun', 'אסוף'], ['bald', 'בלי שיער']],
+  male:   [['short', 'קצר מסודר'], ['curly', 'קצר מתולתל'], ['long', 'ארוך'], ['bald', 'קרחת / בלי שיער']],
+  female: [['long', 'ארוך חלק'], ['wavy', 'ארוך גלי'], ['short', 'קצר'], ['curly', 'מתולתל'], ['bun', 'אסוף (קוקו / גולגול)']],
 };
 const BEARD_OPTS = [['none', 'בלי זקן'], ['short', 'זקן קצר'], ['full', 'זקן מלא']];
 const AVATAR_DEFAULTS = {
   male:   { hair: 'short', body: 'regular', beard: 'none' },
   female: { hair: 'long',  body: 'regular', beard: 'none' },
 };
-function avatarSVG(av, size){
-  av = av || { gender: 'male', skin: SKIN_TONES[1], hair: 'short', hairColor: HAIR_COLORS[0], body: 'regular', beard: 'none' };
-  const bw = av.body === 'slim' ? 62 : av.body === 'wide' ? 92 : 76;
-  const x = 115 - bw / 2;
-  let hair = '';
-  if (av.hair === 'short') hair = '<path d="M92 52 a23 23 0 0 1 46 0 l0 -6 a23 20 0 0 0 -46 0 z" fill="' + av.hairColor + '"/>';
-  if (av.hair === 'long') hair = '<path d="M90 40 a25 25 0 0 1 50 0 l4 74 a8 8 0 0 1 -16 0 l0 -52 a13 13 0 0 0 -26 0 l0 52 a8 8 0 0 1 -16 0 z" fill="' + av.hairColor + '"/>';
-  if (av.hair === 'curly') hair = '<circle cx="97" cy="42" r="11" fill="' + av.hairColor + '"/><circle cx="115" cy="34" r="12" fill="' + av.hairColor + '"/><circle cx="133" cy="42" r="11" fill="' + av.hairColor + '"/>';
-  if (av.hair === 'bun') hair = '<circle cx="115" cy="18" r="10" fill="' + av.hairColor + '"/><path d="M92 52 a23 23 0 0 1 46 0 l0 -6 a23 20 0 0 0 -46 0 z" fill="' + av.hairColor + '"/>';
-  let beard = '';
-  if (av.gender === 'male' && av.beard === 'short') beard = '<path d="M97 63 a18 13 0 0 0 36 0 l-2 7 a20 9 0 0 1 -32 0 z" fill="' + av.hairColor + '"/>';
-  if (av.gender === 'male' && av.beard === 'full') beard = '<path d="M92 52 a23 23 0 0 0 46 0 l-4 20 a22 12 0 0 1 -38 0 z" fill="' + av.hairColor + '"/>';
-  return '<svg class="avatar-svg" viewBox="0 0 230 340" width="230" height="340" aria-label="אווטאר">' +
-    '<rect x="' + x + '" y="86" width="' + bw + '" height="112" rx="18" fill="#D8D8D8"/>' +
-    '<rect x="' + (x + 6) + '" y="196" width="' + (bw/2 - 8) + '" height="106" rx="10" fill="#BDBDBD"/>' +
-    '<rect x="' + (x + bw/2 + 2) + '" y="196" width="' + (bw/2 - 8) + '" height="106" rx="10" fill="#B0B0B0"/>' +
-    '<ellipse cx="103" cy="312" rx="16" ry="6" fill="#8A8A8A"/><ellipse cx="127" cy="312" rx="16" ry="6" fill="#8A8A8A"/>' +
-    '<circle cx="115" cy="56" r="24" fill="' + av.skin + '"/>' + beard + hair +
-    '<circle cx="107" cy="56" r="2.4" fill="#333"/><circle cx="123" cy="56" r="2.4" fill="#333"/>' +
-    '<path d="M108 68 q7 5 14 0" stroke="#333" stroke-width="2" fill="none" stroke-linecap="round"/></svg>';
+function shadeHex(hex, f){
+  const n = parseInt(String(hex).slice(1), 16);
+  if (isNaN(n)) return hex;
+  let r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+  if (f <= 1) { r = Math.round(r * f); g = Math.round(g * f); b = Math.round(b * f); }
+  else { const t = Math.min(1, f - 1); r = Math.round(r + (255 - r) * t); g = Math.round(g + (255 - g) * t); b = Math.round(b + (255 - b) * t); }
+  return '#' + [r, g, b].map(v => Math.max(0, Math.min(255, v)).toString(16).padStart(2, '0')).join('');
 }
+
+const AVATAR_METRICS = {
+  male:   { slim: { sh: 47, waist: 39, hip: 43, arm: 13 }, regular: { sh: 57, waist: 45, hip: 49, arm: 15 }, wide: { sh: 69, waist: 57, hip: 59, arm: 18 } },
+  female: { slim: { sh: 43, waist: 33, hip: 45, arm: 12 }, regular: { sh: 51, waist: 39, hip: 53, arm: 14 }, wide: { sh: 61, waist: 51, hip: 63, arm: 16 } },
+};
+let avatarSeq = 0;
+
+function avatarSVG(av, outfit){
+  av = av || { gender: 'male', skin: SKIN_TONES[1], hair: 'short', hairColor: HAIR_COLORS[0], body: 'regular', beard: 'none' };
+  const gender = av.gender === 'female' ? 'female' : 'male';
+  const M = (AVATAR_METRICS[gender] && AVATAR_METRICS[gender][av.body]) || AVATAR_METRICS[gender].regular;
+  const sh = M.sh, waist = M.waist, hip = M.hip, arm = M.arm;
+  const skin = av.skin, skinSh = shadeHex(skin, 0.86), skinDk = shadeHex(skin, 0.74);
+  const hairC = av.hairColor, hairSh = shadeHex(hairC, 0.74);
+  const uid = 'av' + (++avatarSeq);
+  const o = outfit || {};
+  const dress = o.dress || null, topIt = o.top || null, outerIt = o.outer || null, bottomIt = o.bottom || null, shoesIt = o.shoes || null, accIt = o.accessory || null;
+  const isSkirt = !dress && bottomIt && /חצאית/.test(bottomIt.name || '');
+  const topCol = dress ? dress.colorHex : (topIt ? topIt.colorHex : '#EFE7D6');
+  const outerCol = outerIt ? outerIt.colorHex : null;
+  const bottomCol = bottomIt ? bottomIt.colorHex : '#66788E';
+  const shoeCol = shoesIt ? shoesIt.colorHex : '#454545';
+  const sleeveCol = outerCol || topCol;
+
+  /* --- נתיב פלג גוף עליון (חולצה/שמלה/מעיל פנימי) --- */
+  function torsoPath(hemY, hemHalf){
+    return 'M 136 137 ' +
+      'C ' + (138 - sh) + ' 139 ' + (147 - sh) + ' 144 ' + (150 - sh) + ' 158 ' +
+      'C ' + (147 - sh) + ' 182 ' + (147 - waist) + ' 197 ' + (150 - waist) + ' 215 ' +
+      'C ' + (152 - waist) + ' 227 ' + (149 - hemHalf) + ' 232 ' + (150 - hemHalf) + ' ' + hemY + ' ' +
+      'L ' + (150 + hemHalf) + ' ' + hemY + ' ' +
+      'C ' + (151 + hemHalf) + ' 232 ' + (148 + waist) + ' 227 ' + (150 + waist) + ' 215 ' +
+      'C ' + (153 + waist) + ' 197 ' + (153 + sh) + ' 182 ' + (150 + sh) + ' 158 ' +
+      'C ' + (153 + sh) + ' 144 ' + (162 + sh) + ' 139 164 137 ' +
+      'Q 150 146 136 137 Z';
+  }
+  /* --- חצאית --- */
+  function skirtPath(topY, hemY, wHalf){
+    const fl = wHalf + 30;
+    return 'M ' + (150 - wHalf) + ' ' + topY + ' ' +
+      'C ' + (146 - wHalf) + ' ' + (topY + 22) + ' ' + (144 - fl) + ' ' + (hemY - 16) + ' ' + (150 - fl) + ' ' + (hemY - 4) + ' ' +
+      'Q 150 ' + (hemY + 9) + ' ' + (150 + fl) + ' ' + (hemY - 4) + ' ' +
+      'C ' + (156 + fl) + ' ' + (hemY - 16) + ' ' + (154 + wHalf) + ' ' + (topY + 22) + ' ' + (150 + wHalf) + ' ' + topY + ' ' +
+      'Q 150 ' + (topY + 9) + ' ' + (150 - wHalf) + ' ' + topY + ' Z';
+  }
+  /* --- פאנל מעיל (צד אחד) --- */
+  function coatPanel(s){
+    return 'M ' + (150 + s * 14) + ' 137 ' +
+      'C ' + (150 + s * (sh + 12)) + ' 139 ' + (150 + s * (sh + 3)) + ' 144 ' + (150 + s * sh) + ' 158 ' +
+      'C ' + (150 + s * (sh + 3)) + ' 205 ' + (150 + s * (hip + 7)) + ' 250 ' + (150 + s * (hip + 5)) + ' 294 ' +
+      'L ' + (150 + s * 8) + ' 294 ' +
+      'C ' + (150 + s * 11) + ' 235 ' + (150 + s * 13) + ' 185 ' + (150 + s * 12) + ' 145 ' +
+      'Q ' + (150 + s * 13) + ' 139 ' + (150 + s * 14) + ' 137 Z';
+  }
+  function lapel(s){
+    return 'M ' + (150 + s * 14) + ' 137 L ' + (150 + s * 12) + ' 146 L ' + (150 + s * 20) + ' 184 L ' + (150 + s * 28) + ' 149 Q ' + (150 + s * 20) + ' 138 ' + (150 + s * 14) + ' 137 Z';
+  }
+  /* --- זרוע: נקודות על עקומת בזייה ריבועית + רצועת בד מלאה (שרוול) --- */
+  function armGeom(s){
+    const g = { sx: 150 + s * (sh - 3), sy: 156, ex: 150 + s * (sh + 7), ey: 206, wx: 150 + s * (sh + 3), wy: 249 };
+    g.at = t => { const u = 1 - t; return [u * u * g.sx + 2 * u * t * g.ex + t * t * g.wx, u * u * g.sy + 2 * u * t * g.ey + t * t * g.wy]; };
+    g.sub = (t0, t1) => {
+      const p0 = g.at(t0), p1 = g.at(t1);
+      const cx = (1 - t0) * (1 - t1) * g.sx + (t0 * (1 - t1) + t1 * (1 - t0)) * g.ex + t0 * t1 * g.wx;
+      const cy = (1 - t0) * (1 - t1) * g.sy + (t0 * (1 - t1) + t1 * (1 - t0)) * g.ey + t0 * t1 * g.wy;
+      return 'M ' + p0[0].toFixed(1) + ' ' + p0[1].toFixed(1) + ' Q ' + cx.toFixed(1) + ' ' + cy.toFixed(1) + ' ' + p1[0].toFixed(1) + ' ' + p1[1].toFixed(1);
+    };
+    /* רצועת בד מלאה לאורך הזרוע: דגימת העקומה ובניית מצולע עם רוחב משתנה — נראה כמו שרוול אמיתי, בלי כדור בקצה */
+    g.band = (t0, t1, w0, w1) => {
+      const N = 8, L = [], R = [];
+      for (let i = 0; i <= N; i++) {
+        const t = t0 + (t1 - t0) * i / N, u = 1 - t;
+        const px = u * u * g.sx + 2 * u * t * g.ex + t * t * g.wx;
+        const py = u * u * g.sy + 2 * u * t * g.ey + t * t * g.wy;
+        let dx = 2 * u * (g.ex - g.sx) + 2 * t * (g.wx - g.ex);
+        let dy = 2 * u * (g.ey - g.sy) + 2 * t * (g.wy - g.ey);
+        const len = Math.hypot(dx, dy) || 1; dx /= len; dy /= len;
+        const w = (w0 + (w1 - w0) * i / N) / 2;
+        L.push((px - dy * w).toFixed(1) + ' ' + (py + dx * w).toFixed(1));
+        R.push((px + dy * w).toFixed(1) + ' ' + (py - dx * w).toFixed(1));
+      }
+      return 'M ' + L.join(' L ') + ' L ' + R.reverse().join(' L ') + ' Z';
+    };
+    return g;
+  }
+  function shoePath(ax, col){
+    return '<path d="M ' + (ax - 13) + ' 386 L ' + (ax - 13) + ' 376 Q ' + (ax - 13) + ' 365 ' + (ax - 2) + ' 364 L ' + (ax + 7) + ' 364 Q ' + (ax + 15) + ' 365 ' + (ax + 15) + ' 375 L ' + (ax + 15) + ' 386 Z" fill="' + col + '"/>' +
+      '<rect x="' + (ax - 14) + '" y="382.5" width="30" height="4.5" rx="2.2" fill="' + shadeHex(col, 0.72) + '"/>';
+  }
+
+  let s = '<svg class="avatar-svg" viewBox="0 0 300 400" width="100%" height="100%" aria-label="אווטאר" role="img">' +
+    '<defs><linearGradient id="' + uid + 'bg" x1="0" y1="0" x2="0" y2="1">' +
+    '<stop offset="0" stop-color="#FFE45C"/><stop offset="1" stop-color="#FBD9E2"/></linearGradient></defs>' +
+    /* רקע: קשת רכה בצבעי המותג + הילת ראש + צל רצפה */
+    '<path d="M58 394 L58 170 A92 92 0 0 1 242 170 L242 394 Z" fill="url(#' + uid + 'bg)" opacity="0.55"/>' +
+    '<circle cx="150" cy="126" r="78" fill="#FFFFFF" opacity="0.35"/>' +
+    '<ellipse cx="150" cy="388" rx="86" ry="9" fill="#111111" opacity="0.09"/>';
+
+  /* --- שכבת שיער אחורית (שיער ארוך/בוב) --- */
+  if (av.hair === 'long' && gender === 'female') {
+    s += '<path d="M150 28 C120 28 105 52 107 88 L109 210 Q110 224 122 224 L178 224 Q190 224 191 210 L193 88 C195 52 180 28 150 28 Z" fill="' + hairC + '"/>';
+  } else if (av.hair === 'wavy' && gender === 'female') {
+    s += '<path d="M150 28 C120 28 104 54 108 86 C102 104 112 116 107 132 C102 148 112 158 109 176 C106 194 112 206 111 218 Q112 228 124 228 L176 228 Q188 228 189 218 C188 206 194 194 191 176 C188 158 198 148 193 132 C188 116 198 104 192 86 C196 54 180 28 150 28 Z" fill="' + hairC + '"/>';
+  } else if (av.hair === 'short' && gender === 'female') { /* בוב */
+    s += '<path d="M150 30 C121 30 106 54 108 90 L109 128 Q110 141 121 141 L179 141 Q190 141 191 128 L192 90 C194 54 179 30 150 30 Z" fill="' + hairC + '"/>';
+  } else if (av.hair === 'long' && gender === 'male') {
+    s += '<path d="M150 30 C122 30 108 52 110 84 L111 176 Q112 189 122 189 L178 189 Q188 189 189 176 L190 84 C192 52 178 30 150 30 Z" fill="' + hairC + '"/>';
+  }
+
+  /* --- רגליים: מכנסיים / רגליים חשופות --- */
+  if (!dress && !isSkirt) {
+    const ao = 20; /* רוחב קרסול חיצוני */
+    s += '<path d="M ' + (150 - hip) + ' 238 C ' + (150 - hip + (hip - ao) * 0.4) + ' 290 ' + (150 - hip + (hip - ao) * 0.72) + ' 330 ' + (150 - ao) + ' 366 Q ' + (150 - ao) + ' 373 ' + (150 - ao + 7) + ' 373 L 143 373 Q 148 373 148 366 L 149 308 L 151 308 L 152 366 Q 152 373 157 373 L ' + (150 + ao - 7) + ' 373 Q ' + (150 + ao) + ' 373 ' + (150 + ao) + ' 366 C ' + (150 + hip - (hip - ao) * 0.72) + ' 330 ' + (150 + hip - (hip - ao) * 0.4) + ' 290 ' + (150 + hip) + ' 238 Z" fill="' + bottomCol + '"/>' +
+      '<rect x="' + (150 - hip) + '" y="238" width="' + (hip * 2) + '" height="11" rx="4" fill="' + shadeHex(bottomCol, 0.84) + '"/>' +
+      '<path d="M ' + (150 - hip + 8) + ' 262 L ' + (150 - 8) + ' 262" stroke="' + shadeHex(bottomCol, 0.84) + '" stroke-width="2.5" stroke-linecap="round" opacity="0.6"/>' +
+      '<path d="M ' + (150 + 8) + ' 262 L ' + (150 + hip - 8) + ' 262" stroke="' + shadeHex(bottomCol, 0.84) + '" stroke-width="2.5" stroke-linecap="round" opacity="0.6"/>';
+  } else {
+    s += '<path d="M ' + (150 - hip * 0.44) + ' 250 Q ' + (150 - 17) + ' 308 ' + (150 - 14) + ' 364" stroke="' + skin + '" stroke-width="16.5" fill="none" stroke-linecap="round"/>' +
+      '<path d="M ' + (150 + hip * 0.44) + ' 250 Q ' + (150 + 17) + ' 308 ' + (150 + 14) + ' 364" stroke="' + skin + '" stroke-width="16.5" fill="none" stroke-linecap="round"/>';
+  }
+
+  /* --- צוואר + צל מתחת ללסת --- */
+  s += '<path d="M139 106 L161 106 L161 142 Q150 148 139 142 Z" fill="' + skin + '"/>' +
+    '<path d="M139 110 L161 110 L161 124 Q150 131 139 124 Z" fill="' + skinSh + '" opacity="0.55"/>';
+
+  /* --- בגדי גוף --- */
+  if (dress) {
+    s += '<path d="' + torsoPath(234, waist + 1) + '" fill="' + topCol + '"/>';
+    s += '<path d="' + skirtPath(226, outerCol ? 320 : 294, waist + 2) + '" fill="' + topCol + '"/>';
+    s += '<path d="M ' + (150 - waist) + ' 232 Q 150 236 ' + (150 + waist) + ' 232" stroke="' + shadeHex(topCol, 0.84) + '" stroke-width="2.5" fill="none" opacity="0.35"/>';
+  } else {
+    s += '<path d="' + torsoPath(240, hip + 1) + '" fill="' + topCol + '"/>' +
+      (outerCol ? '' : '<path d="M 136 137 Q 150 146 164 137" stroke="' + shadeHex(topCol, 0.88) + '" stroke-width="4" fill="none" stroke-linecap="round"/>');
+    if (isSkirt) {
+      s += '<path d="' + skirtPath(230, outerCol ? 318 : 292, waist + 2) + '" fill="' + bottomCol + '"/>' +
+        '<path d="M ' + (150 - waist - 2) + ' 234 Q 150 238 ' + (150 + waist + 2) + ' 234" stroke="' + shadeHex(bottomCol, 0.84) + '" stroke-width="2.5" fill="none" opacity="0.35"/>';
+    }
+  }
+  if (outerCol) {
+    s += '<path d="' + coatPanel(-1) + '" fill="' + outerCol + '"/>' +
+      '<path d="' + coatPanel(1) + '" fill="' + outerCol + '"/>' +
+      '<path d="' + lapel(-1) + '" fill="' + shadeHex(outerCol, 0.85) + '"/>' +
+      '<path d="' + lapel(1) + '" fill="' + shadeHex(outerCol, 0.85) + '"/>';
+  }
+
+  /* --- זרועות: שרוול כרצועת בד מלאה + אמה + כף יד --- */
+  [-1, 1].forEach(sd => {
+    const g = armGeom(sd);
+    s += '<path d="' + g.sub(0, 1) + '" stroke="' + skin + '" stroke-width="' + arm + '" fill="none" stroke-linecap="round"/>';
+    if (outerCol) {
+      s += '<path d="' + g.band(0, 0.97, arm + 8, arm + 4) + '" fill="' + outerCol + '"/>';
+      s += '<path d="' + g.band(0.87, 0.985, arm + 5, arm + 4.2) + '" fill="' + shadeHex(outerCol, 0.85) + '"/>';
+    } else {
+      s += '<path d="' + g.band(0.02, 0.36, arm + 5.5, arm + 2) + '" fill="' + sleeveCol + '"/>';
+      s += '<path d="' + g.band(0.325, 0.375, arm + 2.6, arm + 2.2) + '" fill="' + shadeHex(sleeveCol, 0.86) + '"/>';
+    }
+    s += '<circle cx="' + g.wx + '" cy="' + (g.wy + 5) + '" r="' + (arm * 0.54) + '" fill="' + skin + '"/>';
+  });
+
+  /* --- נעליים --- */
+  s += shoePath(138, shoeCol) + shoePath(162, shoeCol);
+
+  /* --- מסת שיער מאחורי הפנים (יוצרת רצועת שיער נקייה מעל המצח ובצדדים) --- */
+  if (av.hair !== 'bald') {
+    s += '<ellipse cx="150" cy="80" rx="35.5" ry="44" fill="' + hairC + '"/>';
+  }
+
+  /* --- ראש: אוזניים + פנים --- */
+  s += '<ellipse cx="115.5" cy="94" rx="5.5" ry="9" fill="' + skin + '"/>' +
+    '<ellipse cx="184.5" cy="94" rx="5.5" ry="9" fill="' + skin + '"/>' +
+    '<ellipse cx="150" cy="90" rx="33" ry="39" fill="' + skin + '"/>' +
+    /* סומק עדין */
+    '<ellipse cx="125" cy="104" rx="6.5" ry="3.6" fill="#F0969B" opacity="' + (gender === 'female' ? 0.38 : 0.15) + '"/>' +
+    '<ellipse cx="175" cy="104" rx="6.5" ry="3.6" fill="#F0969B" opacity="' + (gender === 'female' ? 0.38 : 0.15) + '"/>';
+
+  /* --- זקן (לפני הפה, כדי שהפה יישב מעליו) --- */
+  if (gender === 'male' && av.beard === 'short') {
+    /* זקן קצר = רצועה לאורך הלסת: אליפסת פנים בצבע שיער ומעליה אליפסת עור קטנה יותר */
+    s += '<ellipse cx="150" cy="90" rx="33" ry="39" fill="' + hairC + '" opacity="0.94"/>' +
+      '<ellipse cx="150" cy="82" rx="29.5" ry="34.5" fill="' + skin + '"/>';
+  } else if (gender === 'male' && av.beard === 'full') {
+    s += '<path d="M118 86 C119 120 131 148 150 148 C169 148 181 120 182 86 C177 112 165 122 150 122 C135 122 123 112 118 86 Z" fill="' + hairC + '" opacity="0.97"/>';
+  }
+
+  /* --- תווי פנים --- */
+  s += '<path d="M128.5 76 Q137 72 145.5 75.5" stroke="' + hairSh + '" stroke-width="3" fill="none" stroke-linecap="round"/>' +
+    '<path d="M154.5 75.5 Q163 72 171.5 76" stroke="' + hairSh + '" stroke-width="3" fill="none" stroke-linecap="round"/>' +
+    '<ellipse cx="137" cy="91" rx="5.6" ry="6.8" fill="#FFFFFF"/>' +
+    '<ellipse cx="163" cy="91" rx="5.6" ry="6.8" fill="#FFFFFF"/>' +
+    '<circle cx="137" cy="91.6" r="3.1" fill="#33261E"/>' +
+    '<circle cx="163" cy="91.6" r="3.1" fill="#33261E"/>' +
+    '<circle cx="138.2" cy="90.2" r="1.1" fill="#FFFFFF"/>' +
+    '<circle cx="164.2" cy="90.2" r="1.1" fill="#FFFFFF"/>' +
+    '<path d="M130.5 89.5 Q137 85 143.5 89.5" stroke="#2B2320" stroke-width="2" fill="none" stroke-linecap="round"/>' +
+    '<path d="M156.5 89.5 Q163 85 169.5 89.5" stroke="#2B2320" stroke-width="2" fill="none" stroke-linecap="round"/>' +
+    (gender === 'female' ? '<path d="M130.5 89.5 L127.6 86.6" stroke="#2B2320" stroke-width="1.8" stroke-linecap="round"/><path d="M169.5 89.5 L172.4 86.6" stroke="#2B2320" stroke-width="1.8" stroke-linecap="round"/>' : '') +
+    '<path d="M151.5 95 Q154 103 151 107 Q149.5 108.6 147.4 107.6" stroke="' + skinDk + '" stroke-width="2" fill="none" stroke-linecap="round" opacity="0.5"/>' +
+    '<path d="M141 113.5 Q150 119.5 159 113.5" stroke="#C06B5E" stroke-width="2.8" fill="none" stroke-linecap="round"/>';
+
+  /* --- שיער קדמי: קו שיער, תסרוקות וקווצות --- */
+  if (av.hair === 'bald') {
+    s += '<ellipse cx="136" cy="60" rx="10" ry="5" fill="#FFFFFF" opacity="0.14" transform="rotate(-18 136 60)"/>';
+  } else if (av.hair === 'curly') {
+    s += [[121, 64, 9], [130, 52, 10], [143, 46, 10.5], [157, 46, 10.5], [170, 52, 10], [179, 64, 9], [116, 77, 6], [184, 77, 6]].map(c => '<circle cx="' + c[0] + '" cy="' + c[1] + '" r="' + c[2] + '" fill="' + hairC + '"/>').join('') +
+      '<circle cx="146" cy="43" r="4.2" fill="' + hairSh + '" opacity="0.5"/><circle cx="166" cy="49" r="3.8" fill="' + hairSh + '" opacity="0.5"/>';
+  } else {
+    if (av.hair === 'bun') {
+      s += '<circle cx="150" cy="28" r="10.5" fill="' + hairC + '"/>' +
+        '<ellipse cx="150" cy="38" rx="11" ry="3.5" fill="' + hairSh + '" opacity="0.5"/>';
+    }
+    if (av.hair === 'short' && gender === 'male') {
+      s += '<path d="M126 54 Q146 44 166 47" stroke="' + hairSh + '" stroke-width="2.2" fill="none" stroke-linecap="round" opacity="0.35"/>';
+    }
+    if (av.hair === 'long' || av.hair === 'wavy') {
+      const strand = (sgn, len) => '<path d="M ' + (150 + sgn * 31) + ' 78 C ' + (150 + sgn * 34) + ' 122 ' + (150 + sgn * 33) + ' 160 ' + (150 + sgn * 30) + ' ' + len + ' Q ' + (150 + sgn * 27.5) + ' ' + (len + 5) + ' ' + (150 + sgn * 25) + ' ' + (len - 3) + ' C ' + (150 + sgn * 22.5) + ' 160 ' + (150 + sgn * 23) + ' 118 ' + (150 + sgn * 25) + ' 84 C ' + (150 + sgn * 27) + ' 75 ' + (150 + sgn * 29) + ' 73 ' + (150 + sgn * 31) + ' 78 Z" fill="' + hairC + '"/>' +
+        '<path d="M ' + (150 + sgn * 28.5) + ' 96 C ' + (150 + sgn * 30) + ' 130 ' + (150 + sgn * 29) + ' 160 ' + (150 + sgn * 27.5) + ' ' + (len - 14) + '" stroke="' + hairSh + '" stroke-width="2" fill="none" stroke-linecap="round" opacity="0.4"/>';
+      const len = gender === 'female' ? 196 : 172;
+      s += strand(-1, len) + strand(1, len);
+    }
+  }
+
+  /* --- אביזר: תיק צד --- */
+  if (accIt) {
+    const accCol = accIt.colorHex || '#B5522D';
+    s += '<path d="M ' + (150 + sh - 8) + ' 148 L ' + (150 - hip - 8) + ' 230" stroke="' + shadeHex(accCol, 0.8) + '" stroke-width="5" stroke-linecap="round"/>' +
+      '<rect x="' + (150 - hip - 30) + '" y="224" width="42" height="35" rx="8" fill="' + accCol + '"/>' +
+      '<path d="M ' + (150 - hip - 30) + ' 238 L ' + (150 - hip + 12) + ' 238" stroke="' + shadeHex(accCol, 0.82) + '" stroke-width="3"/>' +
+      '<circle cx="' + (150 - hip - 9) + '" cy="246" r="2.6" fill="' + shadeHex(accCol, 0.7) + '"/>';
+  }
+
+  return s + '</svg>';
+}
+
 function renderTryon(){
   const w = W();
   let html = backBtn() + '<h1 class="page-title">מדידה על אווטאר</h1>';
@@ -600,17 +820,12 @@ function renderTryon(){
     view.innerHTML = html; return;
   }
   const outfit = ui.tryonOutfitId ? outfitById(ui.tryonOutfitId) : null;
-  html += '<div class="avatar-card"><div class="tryon-stage">' + avatarSVG(w.avatar);
+  let outfitItems = null;
   if (outfit) {
-    const by = c => outfit.itemIds.map(itemById).filter(Boolean).find(i => i.category === c);
-    const dress = by('dress'), top = by('top'), outer = by('outer'), bottom = by('bottom'), shoes = by('shoes');
-    if (dress && dress.img) html += '<img class="layer layer-dress" src="' + dress.img + '">';
-    if (top && top.img) html += '<img class="layer layer-top" src="' + top.img + '">';
-    if (outer && outer.img) html += '<img class="layer layer-outer" src="' + outer.img + '">';
-    if (bottom && bottom.img) html += '<img class="layer layer-bottom" src="' + bottom.img + '">';
-    if (shoes && shoes.img) html += '<img class="layer layer-shoes" src="' + shoes.img + '">';
+    const by = c => outfit.itemIds.map(itemById).filter(Boolean).find(i => i.category === c) || null;
+    outfitItems = { dress: by('dress'), top: by('top'), outer: by('outer'), bottom: by('bottom'), shoes: by('shoes'), accessory: by('accessory') };
   }
-  html += '</div><p class="small" style="text-align:center">' + (outfit ? 'השילוב: <b>' + esc(outfit.name) + '</b> — הדמיה להמחשה בלבד, לא הבטחת מידה.' : 'בחרו שילוב מהרשימה כדי לראות אותו על האווטאר.') + '</p>' +
+  html += '<div class="avatar-card"><div class="tryon-stage">' + avatarSVG(w.avatar, outfitItems) + '</div>' + '<p class="small" style="text-align:center">' + (outfit ? 'השילוב: <b>' + esc(outfit.name) + '</b> — הדמיה להמחשה בלבד, לא הבטחת מידה.' : 'בחרו שילוב מהרשימה כדי לראות אותו על האווטאר.') + '</p>' +
     '<div class="row-btns" style="display:flex;gap:8px;justify-content:center"><button class="btn btn-ghost" data-act="avatar-edit">ערוך אווטאר</button></div></div>' +
     '<h2 class="section-title">בחרו שילוב למדידה</h2>' +
     (w.outfits.length ? w.outfits.map(o => '<button class="menu-item" data-act="tryon-pick" data-id="' + o.id + '"><span class="mi-ico">👔</span><span>' + esc(o.name) + '</span></button>').join('')
@@ -726,7 +941,7 @@ function avatarSheet(){
 function drawAvatarSheet(){
   const av = avatarDraft;
   let html = sheetTitle('האווטאר שלי') +
-    '<div class="avatar-card"><div class="tryon-stage" style="height:340px">' + avatarSVG(av.gender ? av : null) + '</div>' +
+    '<div class="avatar-card"><div class="tryon-stage">' + avatarSVG(av.gender ? av : null) + '</div>' +
     '<p class="small" style="text-align:center">האווטאר הוא דמות להמחשה, לבניית מדידות וירטואליות של שילובים.</p></div>' +
     /* שלב 1 — קודם כול בוחרים מין; המאפיינים מופיעים רק אחר כך ומתאימים למין */
     '<div class="field"><label>שלב 1: גבר או אישה?</label><div class="chips">' +
